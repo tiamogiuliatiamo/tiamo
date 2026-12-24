@@ -6,9 +6,8 @@
   <meta name="robots" content="noindex, nofollow" />
   <title>Il nostro ricordo</title>
 
-  <!-- A-Frame e MindAR: locali con fallback CDN se mancanti/non caricati -->
+  <!-- Fallback loader per librerie locali -->
   <script>
-    // Fallback loader per librerie locali
     window.__loadFallback = function (src) {
       var s = document.createElement('script');
       s.src = src;
@@ -31,10 +30,13 @@
       height: 100%;
       overflow: hidden;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #111;
     }
     button {
       font-family: inherit;
     }
+
+    /* ---------- Schermata iniziale ---------- */
     #overlay {
       position: fixed;
       inset: 0;
@@ -47,7 +49,79 @@
       text-align: center;
       padding: 24px;
       z-index: 9999;
+      overflow: hidden;
     }
+
+    /* Carosello foto di sfondo */
+    #overlay-carousel {
+      position: absolute;
+      inset: 0;
+      z-index: 0;
+      overflow: hidden;
+      pointer-events: none;
+    }
+    .carousel-slide {
+      position: absolute;
+      inset: 0;
+      background-size: cover;
+      background-position: center;
+      background-repeat: no-repeat;
+      opacity: 0;
+      transition: opacity 1.2s ease;
+      z-index: 1;
+    }
+    .carousel-slide.active {
+      opacity: 1;
+    }
+    #overlay-carousel::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: 2;
+      pointer-events: none;
+      background:
+        radial-gradient(circle at center, rgba(0,0,0,0.15) 0%, rgba(0,0,0,0.55) 100%),
+        linear-gradient(180deg, rgba(0,0,0,0.25) 0%, rgba(0,0,0,0.45) 55%, rgba(0,0,0,0.72) 100%);
+    }
+
+    #overlay-content {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      width: 100%;
+      max-width: 340px;
+    }
+
+    #overlay h2 {
+      margin: 0;
+      font-size: 1.5rem;
+      line-height: 1.25;
+      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.65);
+    }
+
+    /* Cuore animato */
+    .heart {
+      display: inline-block;
+      width: 1.05em;
+      height: 1.05em;
+      vertical-align: -0.15em;
+      margin-left: 0.15em;
+      fill: #ff4d6d;
+      filter: drop-shadow(0 0 8px rgba(255, 77, 109, 0.65));
+      animation: heartbeat 1.4s ease-in-out infinite;
+    }
+    @keyframes heartbeat {
+      0%, 100% { transform: scale(1); }
+      15% { transform: scale(1.18); }
+      30% { transform: scale(1); }
+      45% { transform: scale(1.12); }
+      60% { transform: scale(1); }
+    }
+
     #start-btn {
       margin-top: 20px;
       padding: 14px 28px;
@@ -72,7 +146,7 @@
       white-space: pre-line;
     }
 
-    /* Pannello calibrazione (visibile SOLO con ?calibra=1) */
+    /* ---------- Pannello calibrazione (?calibra=1) ---------- */
     #calibra-toggle {
       display: none;
       position: fixed;
@@ -157,15 +231,29 @@
       white-space: pre;
       overflow-x: auto;
     }
+
+    @media (prefers-reduced-motion: reduce) {
+      .heart { animation: none; }
+      .carousel-slide { transition: none; }
+    }
   </style>
 </head>
 <body>
 
-  <!-- Schermata iniziale -->
+  <!-- Schermata iniziale con carosello di sfondo -->
   <div id="overlay">
-    <h2>Inquadra la nostra foto</h2>
-    <button id="start-btn" disabled>Caricamento...</button>
-    <div id="status-msg"></div>
+    <div id="overlay-carousel" aria-hidden="true"></div>
+
+    <div id="overlay-content">
+      <h2>
+        Inquadra la nostra foto
+        <svg class="heart" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
+        </svg>
+      </h2>
+      <button id="start-btn" disabled>Caricamento...</button>
+      <div id="status-msg"></div>
+    </div>
   </div>
 
   <!-- Controlli calibrazione (visibili solo con ?calibra=1) -->
@@ -256,17 +344,30 @@
 
   <script>
     // =========================================================
-    // INCOLLA QUI I VALORI TROVATI CON ?calibra=1
+    // VALORI CONFIG OTTIMALI
     // =========================================================
     const CONFIG = {
-      scala: 1.00,
+      scala: 1.01,
       rotazione: 0,
-      posX: 0.00,
-      posY: 0.00,
+      posX: -0.01,
+      posY: 0,
       luminosita: 0.85,
       calore: 0,
       opacita: 0.98
     };
+    // =========================================================
+
+    // =========================================================
+    // CAROSELLO FOTO SULLO SFONDO INIZIALE
+    // Metti qui i percorsi delle tue foto, relativi a index.html
+    // =========================================================
+    const FOTO_CAROSELLO = [
+      "./foto/1.jpg",
+      "./foto/2.jpg",
+      "./foto/3.jpg",
+      "./foto/4.jpg"
+    ];
+    const CAROSELLO_INTERVALLO_MS = 3500;
     // =========================================================
 
     let readyPoll = null;
@@ -291,6 +392,7 @@
     const copyConfigBtn = document.getElementById("copy-config-btn");
 
     function showError(msg) {
+      statusMsg.style.color = "";
       statusMsg.textContent = msg;
       startBtn.disabled = false;
       startBtn.textContent = "Riprova";
@@ -386,8 +488,7 @@
       if (isReady) return;
 
       if (typeof AFRAME === "undefined") {
-        showError("Errore: aframe.min.js non caricato. Controlla il file locale o la connessione.");
-        return;
+        return; // ancora in caricamento (o fallback CDN in arrivo)
       }
 
       if (!sceneEl || !sceneEl.systems || !sceneEl.systems["mindar-image-system"]) {
@@ -438,6 +539,7 @@
         return;
       }
 
+      statusMsg.style.color = "";
       statusMsg.textContent = "";
       startBtn.disabled = true;
       startBtn.textContent = "Avvio fotocamera...";
@@ -476,8 +578,6 @@
         // Fallback: se MindAR non emette arReady entro 6 secondi, sblocca / segnala
         setTimeout(() => {
           if (!arReadyHandled && overlay.style.display !== "none") {
-            // Se il sistema è partito ma arReady non arriva, prova a nascondere l'overlay
-            // per non lasciare l'utente bloccato.
             const arSystemNow = sceneEl.systems["mindar-image-system"];
             if (arSystemNow) {
               hideOverlay();
@@ -586,14 +686,86 @@
       });
 
       syncUI();
+
+      // Mostra subito il pannello in modalità calibrazione
+      calibraPanel.style.display = "block";
+      calibraToggle.style.display = "block";
+      calibraToggle.textContent = "Nascondi slider";
+
+      statusMsg.style.color = "#9ad";
+      statusMsg.textContent =
+        "Modalità calibrazione attiva.\n" +
+        "1) Premi Avvia e inquadra la foto.\n" +
+        "2) Muovi gli slider per allineare il video.\n" +
+        "3) Premi «Copia valori CONFIG» e incollali nel file.";
     }
+
+    // --- Carosello automatico foto di sfondo ---
+    function initCarosello() {
+      const carousel = document.getElementById("overlay-carousel");
+      if (!carousel || !Array.isArray(FOTO_CAROSELLO) || FOTO_CAROSELLO.length === 0) return;
+
+      const prefersReduced = window.matchMedia &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+      // Precarica le immagini
+      FOTO_CAROSELLO.forEach((src) => {
+        const img = new Image();
+        img.src = src;
+      });
+
+      const slides = FOTO_CAROSELLO.map((src, i) => {
+        const div = document.createElement("div");
+        div.className = "carousel-slide" + (i === 0 ? " active" : "");
+        div.style.backgroundImage = `url("${src}")`;
+        carousel.appendChild(div);
+        return div;
+      });
+
+      if (slides.length <= 1 || prefersReduced) return;
+
+      let idx = 0;
+      let timer = null;
+
+      function next() {
+        slides[idx].classList.remove("active");
+        idx = (idx + 1) % slides.length;
+        slides[idx].classList.add("active");
+      }
+
+      function start() {
+        if (timer) return;
+        if (overlay.style.display === "none") return;
+        timer = setInterval(next, CAROSELLO_INTERVALLO_MS);
+      }
+
+      function stop() {
+        if (!timer) return;
+        clearInterval(timer);
+        timer = null;
+      }
+
+      start();
+
+      // Ferma il carosello quando l'overlay viene nascosto
+      if (typeof MutationObserver !== "undefined") {
+        const observer = new MutationObserver(() => {
+          if (overlay.style.display === "none") stop();
+        });
+        observer.observe(overlay, { attributes: true, attributeFilter: ["style"] });
+      }
+
+      // Pausa quando la scheda non è in primo piano
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) stop();
+        else start();
+      });
+    }
+
+    initCarosello();
 
     // --- Avvio controlli di caricamento ---
     function bootCheck() {
-      if (typeof AFRAME === "undefined") {
-        showError("Errore: file aframe.min.js mancante o non valido.");
-        return;
-      }
       enableStart();
 
       if (!isReady && !readyPoll) {
@@ -618,7 +790,7 @@
               "\nVerifica che aframe.min.js sia v1.2.0 e mindar 1.2.5."
             );
           }
-        }, 6000);
+        }, 8000);
       }
     }
 
