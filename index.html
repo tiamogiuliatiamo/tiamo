@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Il nostro ricordo</title>
+
+  <!-- A-Frame e MindAR: locali con fallback CDN se mancanti/non caricati -->
+  <script>
+    // Fallback loader per librerie locali
+    window.__loadFallback = function (src) {
+      var s = document.createElement('script');
+      s.src = src;
+      s.onerror = function () {
+        window.__libError = window.__libError || [];
+        window.__libError.push(src);
+      };
+      document.head.appendChild(s);
+    };
+  </script>
+
+  <script src="./aframe.min.js" onerror="window.__loadFallback('https://aframe.io/releases/1.2.0/aframe.min.js')"></script>
+  <script src="./mindar-image-aframe.prod.js" onerror="window.__loadFallback('https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js')"></script>
+
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    button {
+      font-family: inherit;
+    }
+    #overlay {
+      position: fixed;
+      inset: 0;
+      background: #111;
+      color: #fff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 24px;
+      z-index: 9999;
+    }
+    #start-btn {
+      margin-top: 20px;
+      padding: 14px 28px;
+      font-size: 16px;
+      font-weight: 600;
+      border: none;
+      border-radius: 999px;
+      background: #fff;
+      color: #111;
+      cursor: pointer;
+    }
+    #start-btn:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+    #status-msg {
+      margin-top: 16px;
+      font-size: 13px;
+      color: #ff6b6b;
+      max-width: 300px;
+      min-height: 18px;
+      white-space: pre-line;
+    }
+
+    /* Pannello calibrazione (visibile SOLO con ?calibra=1) */
+    #calibra-toggle {
+      display: none;
+      position: fixed;
+      top: 12px;
+      right: 12px;
+      z-index: 10001;
+      padding: 8px 14px;
+      border: none;
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.78);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    #calibra-panel {
+      display: none;
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      max-height: 46vh;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      background: rgba(15, 15, 15, 0.86);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      color: #fff;
+      padding: 12px 16px 24px;
+      z-index: 10000;
+      font-size: 12px;
+      box-sizing: border-box;
+    }
+    .cal-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .cal-row label {
+      width: 92px;
+      flex-shrink: 0;
+    }
+    .cal-row input[type="range"] {
+      flex: 1;
+    }
+    .cal-val {
+      width: 44px;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+    }
+    .cal-btns {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 10px;
+      flex-wrap: wrap;
+    }
+    .cal-btns button, #copy-config-btn {
+      padding: 6px 10px;
+      border: 1px solid rgba(255,255,255,0.25);
+      border-radius: 6px;
+      background: rgba(255,255,255,0.12);
+      color: #fff;
+      font-size: 12px;
+    }
+    #copy-config-btn {
+      width: 100%;
+      margin-top: 6px;
+      padding: 10px;
+      background: #fff;
+      color: #111;
+      font-weight: 600;
+      border: none;
+    }
+    #config-output {
+      margin-top: 8px;
+      padding: 8px;
+      background: rgba(0,0,0,0.6);
+      border-radius: 6px;
+      font-family: monospace;
+      font-size: 11px;
+      white-space: pre;
+      overflow-x: auto;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Schermata iniziale -->
+  <div id="overlay">
+    <h2>Inquadra la nostra foto</h2>
+    <button id="start-btn" disabled>Caricamento...</button>
+    <div id="status-msg"></div>
+  </div>
+
+  <!-- Controlli calibrazione (visibili solo con ?calibra=1) -->
+  <button id="calibra-toggle" type="button">Nascondi slider</button>
+  <div id="calibra-panel">
+    <div class="cal-btns">
+      <button type="button" data-rot="-90">-90°</button>
+      <button type="button" data-rot="0">0°</button>
+      <button type="button" data-rot="90">+90°</button>
+      <button type="button" data-rot="180">180°</button>
+    </div>
+
+    <div class="cal-row">
+      <label>Scala</label>
+      <input id="sl-scala" type="range" min="0.50" max="3.00" step="0.01" />
+      <span id="vl-scala" class="cal-val"></span>
+    </div>
+    <div class="cal-row">
+      <label>Rotazione (°)</label>
+      <input id="sl-rotazione" type="range" min="-180" max="180" step="0.5" />
+      <span id="vl-rotazione" class="cal-val"></span>
+    </div>
+    <div class="cal-row">
+      <label>Sposta X</label>
+      <input id="sl-posX" type="range" min="-0.50" max="0.50" step="0.005" />
+      <span id="vl-posX" class="cal-val"></span>
+    </div>
+    <div class="cal-row">
+      <label>Sposta Y</label>
+      <input id="sl-posY" type="range" min="-0.50" max="0.50" step="0.005" />
+      <span id="vl-posY" class="cal-val"></span>
+    </div>
+    <div class="cal-row">
+      <label>Luminosità</label>
+      <input id="sl-luminosita" type="range" min="0.40" max="1.00" step="0.01" />
+      <span id="vl-luminosita" class="cal-val"></span>
+    </div>
+    <div class="cal-row">
+      <label>Calore</label>
+      <input id="sl-calore" type="range" min="-25" max="25" step="1" />
+      <span id="vl-calore" class="cal-val"></span>
+    </div>
+    <div class="cal-row">
+      <label>Opacità</label>
+      <input id="sl-opacita" type="range" min="0.60" max="1.00" step="0.01" />
+      <span id="vl-opacita" class="cal-val"></span>
+    </div>
+
+    <button id="copy-config-btn" type="button">Copia valori CONFIG</button>
+    <div id="config-output"></div>
+  </div>
+
+  <!-- Scena AR -->
+  <a-scene
+    mindar-image="imageTargetSrc: ./targets.mind; autoStart: false; uiScanning: yes; filterMinCF: 0.0001; filterBeta: 0.001; missTolerance: 8;"
+    renderer="colorManagement: false;"
+    vr-mode-ui="enabled: false"
+    device-orientation-permission-ui="enabled: false">
+
+    <a-assets timeout="3000">
+      <video
+        id="ricordo-video"
+        src="./video.mp4"
+        preload="metadata"
+        loop="true"
+        playsinline
+        webkit-playsinline
+        crossorigin="anonymous">
+      </video>
+    </a-assets>
+
+    <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
+
+    <a-entity id="target-entity" mindar-image-target="targetIndex: 0">
+      <a-video
+        id="video-plane"
+        src="#ricordo-video"
+        position="0 0 0"
+        rotation="0 0 0"
+        width="1"
+        height="1.333"
+        scale="1 1 1"
+        color="#d9d9d9"
+        material="transparent: true; opacity: 0;">
+      </a-video>
+    </a-entity>
+  </a-scene>
+
+  <script>
+    // =========================================================
+    // INCOLLA QUI I VALORI TROVATI CON ?calibra=1
+    // =========================================================
+    const CONFIG = {
+      scala: 1.00,
+      rotazione: 0,
+      posX: 0.00,
+      posY: 0.00,
+      luminosita: 0.85,
+      calore: 0,
+      opacita: 0.98
+    };
+    // =========================================================
+
+    let readyPoll = null;
+    let timeoutTimer = null;
+    let isReady = false;
+    let isTargetVisible = false;
+    let fadeInterval = null;
+    let arStarted = false;
+    let arReadyHandled = false;
+
+    const isCalibraMode = new URLSearchParams(window.location.search).get("calibra") === "1";
+    const startBtn = document.getElementById("start-btn");
+    const statusMsg = document.getElementById("status-msg");
+    const overlay = document.getElementById("overlay");
+    const sceneEl = document.querySelector("a-scene");
+    const video = document.getElementById("ricordo-video");
+    const targetEntity = document.getElementById("target-entity");
+    const videoPlane = document.getElementById("video-plane");
+    const calibraPanel = document.getElementById("calibra-panel");
+    const calibraToggle = document.getElementById("calibra-toggle");
+    const configOutput = document.getElementById("config-output");
+    const copyConfigBtn = document.getElementById("copy-config-btn");
+
+    function showError(msg) {
+      statusMsg.textContent = msg;
+      startBtn.disabled = false;
+      startBtn.textContent = "Riprova";
+      console.error("[AR]", msg);
+    }
+
+    window.addEventListener("error", (e) => {
+      if (overlay && overlay.style.display !== "none") {
+        showError("Errore JS: " + (e.message || "sconosciuto"));
+      }
+    });
+
+    window.addEventListener("unhandledrejection", (e) => {
+      if (overlay && overlay.style.display !== "none") {
+        const reason = e.reason && e.reason.message ? e.reason.message : String(e.reason || "Promise rifiutata");
+        showError("Errore async: " + reason);
+      }
+    });
+
+    function clampByte(v) {
+      return Math.max(0, Math.min(255, Math.round(v)));
+    }
+
+    function computeHexColor(lum, warm) {
+      const base = lum * 255;
+      const r = clampByte(base + warm);
+      const g = clampByte(base + warm * 0.3);
+      const b = clampByte(base - warm);
+      return (
+        "#" +
+        r.toString(16).padStart(2, "0") +
+        g.toString(16).padStart(2, "0") +
+        b.toString(16).padStart(2, "0")
+      );
+    }
+
+    function applyConfig() {
+      try {
+        if (!videoPlane) return;
+        videoPlane.setAttribute("position", `${CONFIG.posX} ${CONFIG.posY} 0`);
+        videoPlane.setAttribute("rotation", `0 0 ${CONFIG.rotazione}`);
+        videoPlane.setAttribute("scale", `${CONFIG.scala} ${CONFIG.scala} 1`);
+        videoPlane.setAttribute("color", computeHexColor(CONFIG.luminosita, CONFIG.calore));
+        if (isTargetVisible && !fadeInterval) {
+          videoPlane.setAttribute("material", "opacity", CONFIG.opacita);
+        }
+      } catch (e) {}
+    }
+
+    function updateAspectRatio() {
+      try {
+        if (video && video.videoWidth > 0 && video.videoHeight > 0 && videoPlane) {
+          const ratio = video.videoHeight / video.videoWidth;
+          videoPlane.setAttribute("width", "1");
+          videoPlane.setAttribute("height", ratio.toFixed(4));
+        }
+      } catch (e) {}
+    }
+
+    function fadeInVideo() {
+      if (fadeInterval) clearInterval(fadeInterval);
+      try {
+        videoPlane.setAttribute("material", "opacity", 0);
+      } catch (e) {}
+      const steps = 12;
+      const stepTime = 35;
+      let step = 0;
+      fadeInterval = setInterval(() => {
+        step++;
+        const val = Math.min(CONFIG.opacita, (step / steps) * CONFIG.opacita);
+        try {
+          videoPlane.setAttribute("material", "opacity", val);
+        } catch (e) {}
+        if (step >= steps) {
+          clearInterval(fadeInterval);
+          fadeInterval = null;
+        }
+      }, stepTime);
+    }
+
+    function hideOverlay() {
+      if (arReadyHandled) return;
+      arReadyHandled = true;
+      overlay.style.display = "none";
+      applyConfig();
+      if (isCalibraMode) {
+        calibraPanel.style.display = "block";
+        calibraToggle.style.display = "block";
+      }
+    }
+
+    function enableStart() {
+      if (isReady) return;
+
+      if (typeof AFRAME === "undefined") {
+        showError("Errore: aframe.min.js non caricato. Controlla il file locale o la connessione.");
+        return;
+      }
+
+      if (!sceneEl || !sceneEl.systems || !sceneEl.systems["mindar-image-system"]) {
+        return;
+      }
+
+      isReady = true;
+      if (readyPoll) {
+        clearInterval(readyPoll);
+        readyPoll = null;
+      }
+      if (timeoutTimer) {
+        clearTimeout(timeoutTimer);
+        timeoutTimer = null;
+      }
+
+      startBtn.disabled = false;
+      startBtn.textContent = "Avvia";
+      applyConfig();
+    }
+
+    if (video) {
+      video.addEventListener("loadedmetadata", updateAspectRatio);
+      video.addEventListener("loadeddata", updateAspectRatio);
+    }
+
+    if (sceneEl) {
+      sceneEl.addEventListener("arReady", () => {
+        hideOverlay();
+      });
+
+      sceneEl.addEventListener("arError", () => {
+        showError("Errore avvio fotocamera o file targets.mind non valido.");
+        startBtn.disabled = false;
+        startBtn.textContent = "Riprova";
+      });
+
+      sceneEl.addEventListener("loaded", enableStart);
+    }
+
+    startBtn.addEventListener("click", () => {
+      if (!isReady) {
+        window.location.reload();
+        return;
+      }
+
+      if (arStarted) {
+        return;
+      }
+
+      statusMsg.textContent = "";
+      startBtn.disabled = true;
+      startBtn.textContent = "Avvio fotocamera...";
+
+      // Prova a sbloccare il video su mobile
+      try {
+        const playPromise = video.play();
+        if (playPromise !== undefined) {
+          playPromise
+            .then(() => {
+              updateAspectRatio();
+              video.pause();
+              video.currentTime = 0;
+            })
+            .catch(() => {});
+        }
+      } catch (e) {}
+
+      try {
+        const arSystem = sceneEl.systems["mindar-image-system"];
+        if (!arSystem || typeof arSystem.start !== "function") {
+          showError("Errore: sistema MindAR non inizializzato.");
+          return;
+        }
+
+        arStarted = true;
+        const startResult = arSystem.start();
+
+        if (startResult && typeof startResult.catch === "function") {
+          startResult.catch((err) => {
+            arStarted = false;
+            showError("Errore MindAR: " + (err && err.message ? err.message : "controlla permessi fotocamera"));
+          });
+        }
+
+        // Fallback: se MindAR non emette arReady entro 6 secondi, sblocca / segnala
+        setTimeout(() => {
+          if (!arReadyHandled && overlay.style.display !== "none") {
+            // Se il sistema è partito ma arReady non arriva, prova a nascondere l'overlay
+            // per non lasciare l'utente bloccato.
+            const arSystemNow = sceneEl.systems["mindar-image-system"];
+            if (arSystemNow) {
+              hideOverlay();
+            } else {
+              arStarted = false;
+              showError("La fotocamera non si è avviata. Controlla i permessi o usa HTTPS.");
+            }
+          }
+        }, 6000);
+
+      } catch (err) {
+        arStarted = false;
+        showError("Errore avvio AR: " + err.message);
+      }
+    });
+
+    if (targetEntity) {
+      targetEntity.addEventListener("targetFound", () => {
+        isTargetVisible = true;
+        updateAspectRatio();
+        applyConfig();
+        fadeInVideo();
+        if (video) {
+          video.play().catch(() => {
+            video.muted = true;
+            video.play().catch(() => {});
+          });
+        }
+      });
+
+      targetEntity.addEventListener("targetLost", () => {
+        isTargetVisible = false;
+        if (fadeInterval) {
+          clearInterval(fadeInterval);
+          fadeInterval = null;
+        }
+        try {
+          videoPlane.setAttribute("material", "opacity", 0);
+        } catch (e) {}
+        if (video) video.pause();
+      });
+    }
+
+    // --- Modalità calibrazione (?calibra=1) ---
+    if (isCalibraMode) {
+      const keys = ["scala", "rotazione", "posX", "posY", "luminosita", "calore", "opacita"];
+
+      function formatConfigText() {
+        return `const CONFIG = {\n` +
+          `  scala: ${CONFIG.scala},\n` +
+          `  rotazione: ${CONFIG.rotazione},\n` +
+          `  posX: ${CONFIG.posX},\n` +
+          `  posY: ${CONFIG.posY},\n` +
+          `  luminosita: ${CONFIG.luminosita},\n` +
+          `  calore: ${CONFIG.calore},\n` +
+          `  opacita: ${CONFIG.opacita}\n` +
+          `};`;
+      }
+
+      function syncUI() {
+        keys.forEach((k) => {
+          const sl = document.getElementById("sl-" + k);
+          const vl = document.getElementById("vl-" + k);
+          if (sl && vl) {
+            sl.value = CONFIG[k];
+            vl.textContent = CONFIG[k];
+          }
+        });
+        configOutput.textContent = formatConfigText();
+      }
+
+      keys.forEach((k) => {
+        const sl = document.getElementById("sl-" + k);
+        if (!sl) return;
+        sl.addEventListener("input", () => {
+          CONFIG[k] = parseFloat(sl.value);
+          const vl = document.getElementById("vl-" + k);
+          if (vl) vl.textContent = CONFIG[k];
+          configOutput.textContent = formatConfigText();
+          applyConfig();
+        });
+      });
+
+      document.querySelectorAll(".cal-btns button").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          CONFIG.rotazione = parseFloat(btn.dataset.rot);
+          syncUI();
+          applyConfig();
+        });
+      });
+
+      calibraToggle.addEventListener("click", () => {
+        const hidden = calibraPanel.style.display === "none";
+        calibraPanel.style.display = hidden ? "block" : "none";
+        calibraToggle.textContent = hidden ? "Nascondi slider" : "Mostra slider";
+      });
+
+      copyConfigBtn.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(formatConfigText());
+          copyConfigBtn.textContent = "Copiato!";
+          setTimeout(() => (copyConfigBtn.textContent = "Copia valori CONFIG"), 1500);
+        } catch (e) {
+          copyConfigBtn.textContent = "Copia dal riquadro qui sotto";
+        }
+      });
+
+      syncUI();
+    }
+
+    // --- Avvio controlli di caricamento ---
+    function bootCheck() {
+      if (typeof AFRAME === "undefined") {
+        showError("Errore: file aframe.min.js mancante o non valido.");
+        return;
+      }
+      enableStart();
+
+      if (!isReady && !readyPoll) {
+        readyPoll = setInterval(enableStart, 250);
+      }
+
+      if (!timeoutTimer) {
+        timeoutTimer = setTimeout(() => {
+          if (!isReady) {
+            if (readyPoll) {
+              clearInterval(readyPoll);
+              readyPoll = null;
+            }
+            const missing = [];
+            if (typeof AFRAME === "undefined") missing.push("aframe.min.js");
+            if (!sceneEl || !sceneEl.systems || !sceneEl.systems["mindar-image-system"]) {
+              missing.push("mindar-image-aframe.prod.js / sistema MindAR");
+            }
+            showError(
+              "Timeout di inizializzazione.\nFile o sistema non pronto: " +
+              (missing.join(", ") || "controlla targets.mind / connessione") +
+              "\nVerifica che aframe.min.js sia v1.2.0 e mindar 1.2.5."
+            );
+          }
+        }, 6000);
+      }
+    }
+
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", bootCheck);
+    } else {
+      bootCheck();
+    }
+    window.addEventListener("load", bootCheck);
+  </script>
+</body>
+</html>
