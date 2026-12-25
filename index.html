@@ -146,6 +146,26 @@
       white-space: pre-line;
     }
 
+    /* ---------- Riquadro scannerizzazione 16:9 (senza barra in movimento) ---------- */
+    #scan-frame {
+      position: fixed;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      width: min(86vw, calc(86vh * 16 / 9));
+      aspect-ratio: 16 / 9;
+      border: 2px solid rgba(255, 255, 255, 0.9);
+      border-radius: 16px;
+      box-sizing: border-box;
+      pointer-events: none;
+      z-index: 9998;
+      display: none;
+      background: transparent;
+    }
+    #scan-frame.visible {
+      display: block;
+    }
+
     /* ---------- Pannello calibrazione (?calibra=1) ---------- */
     #calibra-toggle {
       display: none;
@@ -256,6 +276,9 @@
     </div>
   </div>
 
+  <!-- Riquadro scannerizzazione 16:9 -->
+  <div id="scan-frame" aria-hidden="true"></div>
+
   <!-- Controlli calibrazione (visibili solo con ?calibra=1) -->
   <button id="calibra-toggle" type="button">Nascondi slider</button>
   <div id="calibra-panel">
@@ -306,9 +329,9 @@
     <div id="config-output"></div>
   </div>
 
-  <!-- Scena AR -->
+  <!-- Scena AR: uiScanning: no per eliminare l'overlay grigio e la barra di scansione -->
   <a-scene
-    mindar-image="imageTargetSrc: ./targets.mind; autoStart: false; uiScanning: yes; filterMinCF: 0.0001; filterBeta: 0.001; missTolerance: 8;"
+    mindar-image="imageTargetSrc: ./targets.mind; autoStart: false; uiScanning: no; filterMinCF: 0.0001; filterBeta: 0.001; missTolerance: 8;"
     renderer="colorManagement: false;"
     vr-mode-ui="enabled: false"
     device-orientation-permission-ui="enabled: false">
@@ -317,17 +340,17 @@
       <video
         id="ricordo-video"
         src="./video.mp4"
-        preload="metadata"
+        preload="auto"
         loop="true"
         playsinline
-        webkit-playsinline
-        crossorigin="anonymous">
+        webkit-playsinline>
       </video>
     </a-assets>
 
     <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
 
     <a-entity id="target-entity" mindar-image-target="targetIndex: 0">
+      <!-- NIENTE attributo material inline qui: altrimenti sovrascrive il src del video -->
       <a-video
         id="video-plane"
         src="#ricordo-video"
@@ -335,9 +358,7 @@
         rotation="0 0 0"
         width="1"
         height="1.333"
-        scale="1 1 1"
-        color="#d9d9d9"
-        material="transparent: true; opacity: 0;">
+        scale="1 1 1">
       </a-video>
     </a-entity>
   </a-scene>
@@ -359,7 +380,6 @@
 
     // =========================================================
     // CAROSELLO FOTO SULLO SFONDO INIZIALE
-    // Metti qui i percorsi delle tue foto, relativi a index.html
     // =========================================================
     const FOTO_CAROSELLO = [
       "./foto/1.jpg",
@@ -382,6 +402,7 @@
     const startBtn = document.getElementById("start-btn");
     const statusMsg = document.getElementById("status-msg");
     const overlay = document.getElementById("overlay");
+    const scanFrame = document.getElementById("scan-frame");
     const sceneEl = document.querySelector("a-scene");
     const video = document.getElementById("ricordo-video");
     const targetEntity = document.getElementById("target-entity");
@@ -435,7 +456,11 @@
         videoPlane.setAttribute("position", `${CONFIG.posX} ${CONFIG.posY} 0`);
         videoPlane.setAttribute("rotation", `0 0 ${CONFIG.rotazione}`);
         videoPlane.setAttribute("scale", `${CONFIG.scala} ${CONFIG.scala} 1`);
-        videoPlane.setAttribute("color", computeHexColor(CONFIG.luminosita, CONFIG.calore));
+
+        // Importante: aggiornare material.color (non l'attributo color)
+        // così la texture del video resta intatta e viene solo tinta/luminosità
+        videoPlane.setAttribute("material", "color", computeHexColor(CONFIG.luminosita, CONFIG.calore));
+
         if (isTargetVisible && !fadeInterval) {
           videoPlane.setAttribute("material", "opacity", CONFIG.opacita);
         }
@@ -473,11 +498,24 @@
       }, stepTime);
     }
 
+    function showScanFrame() {
+      if (!scanFrame) return;
+      if (overlay && overlay.style.display === "none") {
+        scanFrame.classList.add("visible");
+      }
+    }
+
+    function hideScanFrame() {
+      if (!scanFrame) return;
+      scanFrame.classList.remove("visible");
+    }
+
     function hideOverlay() {
       if (arReadyHandled) return;
       arReadyHandled = true;
       overlay.style.display = "none";
       applyConfig();
+      if (!isTargetVisible) showScanFrame();
       if (isCalibraMode) {
         calibraPanel.style.display = "block";
         calibraToggle.style.display = "block";
@@ -488,7 +526,7 @@
       if (isReady) return;
 
       if (typeof AFRAME === "undefined") {
-        return; // ancora in caricamento (o fallback CDN in arrivo)
+        return;
       }
 
       if (!sceneEl || !sceneEl.systems || !sceneEl.systems["mindar-image-system"]) {
@@ -510,6 +548,14 @@
       applyConfig();
     }
 
+    // Imposta subito opacità 0 e trasparenza sul piano video, senza toccare il src
+    try {
+      if (videoPlane) {
+        videoPlane.setAttribute("material", "transparent", true);
+        videoPlane.setAttribute("material", "opacity", 0);
+      }
+    } catch (e) {}
+
     if (video) {
       video.addEventListener("loadedmetadata", updateAspectRatio);
       video.addEventListener("loadeddata", updateAspectRatio);
@@ -521,6 +567,7 @@
       });
 
       sceneEl.addEventListener("arError", () => {
+        hideScanFrame();
         showError("Errore avvio fotocamera o file targets.mind non valido.");
         startBtn.disabled = false;
         startBtn.textContent = "Riprova";
@@ -544,7 +591,7 @@
       startBtn.disabled = true;
       startBtn.textContent = "Avvio fotocamera...";
 
-      // Prova a sbloccare il video su mobile
+      // Sblocca il video su mobile
       try {
         const playPromise = video.play();
         if (playPromise !== undefined) {
@@ -575,7 +622,6 @@
           });
         }
 
-        // Fallback: se MindAR non emette arReady entro 6 secondi, sblocca / segnala
         setTimeout(() => {
           if (!arReadyHandled && overlay.style.display !== "none") {
             const arSystemNow = sceneEl.systems["mindar-image-system"];
@@ -597,14 +643,22 @@
     if (targetEntity) {
       targetEntity.addEventListener("targetFound", () => {
         isTargetVisible = true;
+        hideScanFrame();
         updateAspectRatio();
         applyConfig();
         fadeInVideo();
         if (video) {
-          video.play().catch(() => {
-            video.muted = true;
-            video.play().catch(() => {});
-          });
+          const tryPlay = () => {
+            const p = video.play();
+            if (p && typeof p.catch === "function") {
+              p.catch(() => {
+                video.muted = true;
+                const p2 = video.play();
+                if (p2 && typeof p2.catch === "function") p2.catch(() => {});
+              });
+            }
+          };
+          tryPlay();
         }
       });
 
@@ -618,6 +672,7 @@
           videoPlane.setAttribute("material", "opacity", 0);
         } catch (e) {}
         if (video) video.pause();
+        if (overlay && overlay.style.display === "none") showScanFrame();
       });
     }
 
@@ -687,7 +742,6 @@
 
       syncUI();
 
-      // Mostra subito il pannello in modalità calibrazione
       calibraPanel.style.display = "block";
       calibraToggle.style.display = "block";
       calibraToggle.textContent = "Nascondi slider";
@@ -708,7 +762,6 @@
       const prefersReduced = window.matchMedia &&
         window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-      // Precarica le immagini
       FOTO_CAROSELLO.forEach((src) => {
         const img = new Image();
         img.src = src;
@@ -747,7 +800,6 @@
 
       start();
 
-      // Ferma il carosello quando l'overlay viene nascosto
       if (typeof MutationObserver !== "undefined") {
         const observer = new MutationObserver(() => {
           if (overlay.style.display === "none") stop();
@@ -755,7 +807,6 @@
         observer.observe(overlay, { attributes: true, attributeFilter: ["style"] });
       }
 
-      // Pausa quando la scheda non è in primo piano
       document.addEventListener("visibilitychange", () => {
         if (document.hidden) stop();
         else start();
